@@ -24,6 +24,9 @@ also estimate the live price from the candle position.
 
 import io
 import json
+import threading
+import time
+import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from PIL import ImageGrab, Image
@@ -32,6 +35,12 @@ import app as core  # reuse indicators + signal logic from app.py
 import gemini
 
 PORT = 8001
+
+# The last screenshot taken (the tool reads THIS photo, so you can switch
+# back to the tool page after capturing your Quotex chart).
+LAST_SHOT = {"img": None}
+# Background LIVE mode state
+LIVE = {"running": False, "result": None, "thread": None}
 
 
 # ------------------------------------------------------------ candle reading
@@ -119,8 +128,13 @@ def extract_candles(img):
 
 
 def analyse_screen(region, top_price=None, bottom_price=None,
-                   use_gemini=False, page_key=None):
-    shot = ImageGrab.grab()
+                   use_gemini=False, page_key=None, shot=None):
+    if shot is None:
+        shot = LAST_SHOT["img"]
+    if shot is None:
+        return {"error": "No screenshot yet. First press 'Capture my screen', "
+                         "switch to your Quotex chart during the countdown, "
+                         "then come back here."}
     x1, y1, x2, y2 = region
     crop = shot.crop((x1, y1, x2, y2))
     candles = extract_candles(crop)
@@ -156,6 +170,23 @@ def analyse_screen(region, top_price=None, bottom_price=None,
     return out
 
 
+def _live_loop(region, top_price, bottom_price, use_gemini, page_key, every=15):
+    while LIVE["running"]:
+        try:
+            shot = ImageGrab.grab()
+            LAST_SHOT["img"] = shot
+            res = analyse_screen(region, top_price, bottom_price,
+                                 use_gemini=use_gemini, page_key=page_key, shot=shot)
+            res["at"] = time.strftime("%H:%M:%S")
+            LIVE["result"] = res
+        except Exception as e:
+            LIVE["result"] = {"error": str(e), "at": time.strftime("%H:%M:%S")}
+        for _ in range(every):
+            if not LIVE["running"]:
+                break
+            time.sleep(1)
+
+
 # ------------------------------------------------------------ web page
 PAGE = """<!doctype html>
 <html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -175,12 +206,21 @@ PAGE = """<!doctype html>
  #status{color:#8b949e;font-size:13px;margin:8px 0}
 </style></head><body><div class="box">
 <h1>📺 Quotex LIVE Screen Signal</h1>
-<div class="sub">1) Open Quotex and show the chart &nbsp; 2) Click <b>Capture my screen</b> &nbsp;
-3) Click the <b>top-left</b> corner of the candle area, then the <b>bottom-right</b> corner &nbsp;
+<div class="sub">1) Open Quotex in its <b>own window</b> and show the chart &nbsp; 2) Come back here, click
+<b>Capture</b>, then <b>quickly switch to the Quotex window</b> and keep the chart on screen until the
+countdown ends — the photo is taken of whatever is visible THEN &nbsp; 3) Switch back here and click the
+<b>top-left</b> corner of the candle area in the photo, then the <b>bottom-right</b> corner &nbsp;
 4) Click <b>Read candles &amp; give signal</b>. The screenshot never leaves your computer.</div>
 
+Capture in
+<select id="delay" style="width:auto;padding:8px">
+ <option value="0">0 sec</option><option value="3">3 sec</option>
+ <option value="5" selected>5 sec</option><option value="10">10 sec</option>
+</select>
 <button onclick="capture()">📸 Capture my screen</button>
 <button class="grey" onclick="toggleLive()" id="liveBtn">▶ Start LIVE mode (every 15s)</button>
+<div class="sub">LIVE mode keeps photographing your screen in the background — keep the <b>Quotex window
+in front</b> while it runs, and come back to this page to see the newest signal.</div>
 <div id="status">No screenshot yet.</div>
 <img id="shot">
 <div style="margin-top:10px">
@@ -203,8 +243,9 @@ promises. Use a demo account first and never risk money you cannot lose.</div>
 let region=null, clickN=0, liveTimer=null;
 const img=document.getElementById('shot'), statusEl=document.getElementById('status');
 function capture(){
-  statusEl.textContent='Capturing... (make sure the Quotex chart is visible on screen)';
-  img.src='/capture?ts='+Date.now();
+  const d=document.getElementById('delay').value;
+  statusEl.textContent='⏳ Switch to your Quotex window NOW - photo in '+d+' seconds. Keep the chart visible!';
+  img.src='/capture?delay='+d+'&ts='+Date.now();
   img.onload=()=>{img.style.display='block';region=null;clickN=0;
     statusEl.textContent='Screenshot ready. Now click the TOP-LEFT corner of the candle area.';};
 }
@@ -251,8 +292,18 @@ function show(d){
 }
 function toggleLive(){
   const btn=document.getElementById('liveBtn');
-  if(liveTimer){clearInterval(liveTimer);liveTimer=null;btn.textContent='▶ Start LIVE mode (every 15s)';}
-  else{analyse();liveTimer=setInterval(analyse,15000);btn.textContent='⏸ Stop LIVE mode';}
+  if(liveTimer){clearInterval(liveTimer);liveTimer=null;
+    fetch('/livestop',{method:'POST'});btn.textContent='▶ Start LIVE mode (every 15s)';
+    statusEl.textContent='LIVE mode stopped.';return;}
+  if(!region||clickN<2){statusEl.textContent='First capture, select the candle area, and get one normal signal - then start LIVE mode.';return;}
+  const tp=parseFloat(document.getElementById('tp').value), bp=parseFloat(document.getElementById('bp').value);
+  fetch('/livestart',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({region:region,top_price:isNaN(tp)?null:tp,bottom_price:isNaN(bp)?null:bp,
+      use_gemini:document.getElementById('useai').checked,
+      gemini_key:document.getElementById('gkey').value})})
+  .then(()=>{btn.textContent='⏸ Stop LIVE mode';
+    statusEl.textContent='🔴 LIVE is running in the background. Now switch to Quotex and KEEP IT IN FRONT. Come back here to see new signals.';
+    liveTimer=setInterval(()=>{fetch('/lastresult').then(r=>r.json()).then(d=>{if(d&&d.direction)show(d);});},5000);});
 }
 </script></div></body></html>"""
 
@@ -261,12 +312,27 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
 
+    def _json(self, obj):
+        body = json.dumps(obj).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.end_headers()
+        self.wfile.write(body)
+
     def do_GET(self):
         if self.path.startswith("/capture"):
+            qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            delay = min(30, max(0, int(qs.get("delay", ["0"])[0] or 0)))
+            if delay:
+                time.sleep(delay)
             shot = ImageGrab.grab()
+            LAST_SHOT["img"] = shot
             buf = io.BytesIO()
             shot.save(buf, "PNG")
             body, ctype = buf.getvalue(), "image/png"
+        elif self.path.startswith("/lastresult"):
+            self._json(LIVE["result"] or {})
+            return
         else:
             body, ctype = PAGE.encode(), "text/html; charset=utf-8"
         self.send_response(200)
@@ -275,20 +341,28 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_POST(self):
+        n = int(self.headers.get("Content-Length", 0))
+        req = json.loads(self.rfile.read(n) or b"{}")
         if self.path == "/analyse":
-            n = int(self.headers.get("Content-Length", 0))
-            req = json.loads(self.rfile.read(n) or b"{}")
             try:
                 out = analyse_screen(req["region"], req.get("top_price"), req.get("bottom_price"),
                                      use_gemini=bool(req.get("use_gemini")),
                                      page_key=req.get("gemini_key"))
             except Exception as e:
                 out = {"error": str(e)}
-            body = json.dumps(out).encode()
-            self.send_response(200)
-            self.send_header("Content-Type", "application/json")
-            self.end_headers()
-            self.wfile.write(body)
+            self._json(out)
+        elif self.path == "/livestart":
+            LIVE["running"] = True
+            t = threading.Thread(target=_live_loop, daemon=True,
+                                 args=(req["region"], req.get("top_price"),
+                                       req.get("bottom_price"),
+                                       bool(req.get("use_gemini")), req.get("gemini_key")))
+            LIVE["thread"] = t
+            t.start()
+            self._json({"ok": True})
+        elif self.path == "/livestop":
+            LIVE["running"] = False
+            self._json({"ok": True})
 
 
 def main():
