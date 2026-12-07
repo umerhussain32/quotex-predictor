@@ -23,8 +23,14 @@ def main():
     print("=" * 55)
     print("  1 = Signal site from real market data")
     print("  2 = LIVE screen reader (watches your Quotex chart)")
+    print("  3 = TRUE-FEED predictor (Playwright opens Quotex and")
+    print("      reads its real data feed - the strongest version)")
     print()
-    choice = input("Type 1 or 2 and press Enter: ").strip()
+    choice = input("Type 1, 2 or 3 and press Enter: ").strip()
+    if choice == "3":
+        import qx_predictor
+        qx_predictor.main()
+        return
     if choice == "2":
         import live_app
         print("\nOpening the LIVE screen tool in your browser...")

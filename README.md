@@ -64,6 +64,28 @@ Honest note: Gemini reads the same chart you do — it is a second opinion
 with explanations, not a crystal ball. It does not change the ~50%
 next-candle reality.
 
+## TRUE-FEED predictor (`qx_predictor.py`) — the strongest version
+
+Run `run.bat` and choose **3** (first run installs Playwright + its
+browser, needs internet). Or pick **3** in the .exe.
+
+- It opens a real browser on the Quotex **demo platform** and listens to
+  the **same websocket feed Quotex itself uses** — real Quotex candles,
+  **OTC pairs included**. No photos, no outside data.
+- The demo chart works **without any account** ($10,000 demo). If a
+  "Verify you are human" box appears, click it. If you land on the
+  sign-in page, click **"Demo account"** — or log in yourself; the tool
+  never sees or stores your password.
+- It also reads the price printed on the page every second as a backup.
+- The signal appears in a coloured panel **on the Quotex page itself**
+  and in the console window. It first shows "Reading Quotex feed... N/40
+  candles" — when the count stops growing, tell us; that means your
+  Quotex build sends data in a shape the reader must learn.
+
+Data honesty: this fixes the INPUT (true Quotex data instead of photos
+or Yahoo). It cannot fix the future — prediction accuracy is still the
+~50% reality measured before.
+
 ## Honest limits — read this first
 
 - **No tool can predict the market for sure.** In live tests this tool's

@@ -9,9 +9,9 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install builder
-        run: pip install pyinstaller pillow
+        run: pip install pyinstaller pillow playwright
       - name: Build exe
-        run: pyinstaller --onefile --name QuotexPredictor QuotexPredictor.py
+        run: pyinstaller --onefile --collect-all playwright --name QuotexPredictor QuotexPredictor.py
       - name: Upload exe
         uses: actions/upload-artifact@v4
         with:
