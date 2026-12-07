@@ -1,0 +1,19 @@
+name: Build Windows EXE
+on: [push, workflow_dispatch]
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install builder
+        run: pip install pyinstaller pillow
+      - name: Build exe
+        run: pyinstaller --onefile --name QuotexPredictor QuotexPredictor.py
+      - name: Upload exe
+        uses: actions/upload-artifact@v4
+        with:
+          name: QuotexPredictor-exe
+          path: dist/QuotexPredictor.exe
